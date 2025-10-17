@@ -1,0 +1,289 @@
+=== POST /api/courses/{course_id}/enroll/ ===
+Class: EnrollmentCreateAPIView(GenericAPIView, CreateModelMixin)
+
+Request Body:
+{
+    "payment_method": "card",
+    "coupon_code": "WELCOME20"
+}
+
+Talablar:
+- post() method: return self.create(request)
+- permission_classes = [IsAuthenticated]
+- perform_create() override:
+  * course = Course.objects.get(pk=course_id, status='published')
+  * Tekshirish: user allaqachon enroll qilgan bo'lmasligi kerak
+  * Coupon code tekshirish (hozircha skip)
+  * Payment process (hozircha skip, to'g'ridan-to'g'ri enroll qilish)
+  * Enrollment yaratish: student=user, course=course, status='active'
+  * Instructor total_students ni +1 qilish
+  * serializer.save(student=request.user, course=course)
+- Serializer:
+  * EnrollmentSerializer
+  * course nested
+  * progress_percentage default 0
+- Xatolik:
+  * Already enrolled: {"error": "You are already enrolled"}
+  * Course not published: {"error": "Course is not available"}
+- 201 status
+- Response: to'liq enrollment ma'lumoti
+
+
+=== GET /api/enrollments/ ===
+Class: EnrollmentListAPIView(GenericAPIView, ListModelMixin)
+
+Response:
+{
+    "count": 5,
+    "next": null,
+    "previous": null,
+    "results": [
+        {
+            "id": 1,
+            "course": {
+                "id": 1,
+                "title": "Python Programming",
+                "slug": "python-programming",
+                "thumbnail": "https://...",
+                "instructor": {
+                    "user": {"username": "john_teacher", "first_name": "John"}
+                },
+                "total_lessons": 45,
+                "total_duration_minutes": 630
+            },
+            "enrolled_at": "2024-09-15T10:00:00Z",
+            "status": "active",
+            "progress_percentage": 35,
+            "completed_lessons": 16,
+            "remaining_lessons": 29,
+            "estimated_completion_time": "15.5 hours",
+            "last_accessed": "2024-10-10T15:30:00Z"
+        }
+    ]
+}
+
+Talablar:
+- get() method: return self.list(request)
+- permission_classes = [IsAuthenticated]
+- get_queryset(): request.user.enrollments.filter(status='active').order_by('-enrolled_at')
+- Pagination: PageNumberPagination (page_size=10)
+- Query params:
+  * status=completed - status bo'yicha filter
+  * ?ordering=-progress_percentage
+- Serializer:
+  * EnrollmentListSerializer
+  * completed_lessons = lesson_progress.filter(is_completed=True).count()
+  * remaining_lessons = total_lessons - completed_lessons
+  * estimated_completion_time hisoblash (SerializerMethodField)
+  * last_accessed - eng oxirgi LessonProgress.completed_at
+
+
+=== GET /api/enrollments/{id}/ ===
+Class: EnrollmentDetailAPIView(GenericAPIView, RetrieveModelMixin)
+
+Response:
+{
+    "id": 1,
+    "student": {
+        "id": 1,
+        "username": "ali",
+        "email": "ali@gmail.com"
+    },
+    "course": {
+        "id": 1,
+        "title": "Python Programming",
+        "instructor": {...},
+        "sections": [
+            {
+                "id": 1,
+                "title": "Introduction",
+                "lessons": [
+                    {
+                        "id": 1,
+                        "title": "What is Python?",
+                        "duration_minutes": 15,
+                        "is_completed": true,
+                        "completed_at": "2024-09-16T10:00:00Z"
+                    }
+                ]
+            }
+        ]
+    },
+    "enrolled_at": "2024-09-15T10:00:00Z",
+    "status": "active",
+    "progress_percentage": 35,
+    "completed_at": null,
+    "total_watch_time_minutes": 220,
+    "certificate": null
+}
+
+Talablar:
+- get() method: return self.retrieve(request, *args, **kwargs)
+- permission_classes = [IsAuthenticated]
+- get_queryset(): request.user.enrollments.all()
+- Serializer:
+  * EnrollmentDetailSerializer
+  * Course nested bilan barcha sections va lessons
+  * Har bir lesson uchun is_completed status (LessonProgress dan)
+  * total_watch_time_minutes yig'indisi
+  * certificate nested agar mavjud bo'lsa
+
+
+=== POST /api/enrollments/{enrollment_id}/lessons/{lesson_id}/complete/ ===
+Class: LessonCompleteAPIView(GenericAPIView)
+
+Request Body:
+{
+    "watch_time_minutes": 18
+}
+
+Talablar:
+- post() method
+- permission_classes = [IsAuthenticated]
+- enrollment = request.user.enrollments.get(pk=enrollment_id)
+- lesson = Lesson.objects.get(pk=lesson_id)
+- Validation:
+  * lesson enrollment.course ga tegishli bo'lishi kerak
+  * watch_time_minutes > 0
+- LessonProgress create yoki update:
+  * progress, created = LessonProgress.objects.get_or_create(
+      enrollment=enrollment, lesson=lesson
+    )
+  * progress.is_completed = True
+  * progress.completed_at = timezone.now()
+  * progress.watch_time_minutes = watch_time_minutes
+  * progress.save()
+- Enrollment progress_percentage ni update qilish:
+  * completed = enrollment.lesson_progress.filter(is_completed=True).count()
+  * total = enrollment.course.sections.aggregate(
+      total=Count('lessons')
+    )['total']
+  * progress_percentage = (completed / total) * 100
+  * enrollment.progress_percentage = progress_percentage
+  * enrollment.save()
+- Agar progress_percentage == 100:
+  * enrollment.status = 'completed'
+  * enrollment.completed_at = timezone.now()
+  * Certificate generate qilish
+- Response: {
+    "message": "Lesson marked as complete",
+    "progress_percentage": 36,
+    "completed_lessons": 17,
+    "certificate_issued": false
+  }
+
+
+=== GET /api/enrollments/{enrollment_id}/certificate/ ===
+Class: CertificateRetrieveAPIView(GenericAPIView, RetrieveModelMixin)
+
+Response:
+{
+    "id": 1,
+    "enrollment": {
+        "id": 1,
+        "course": {
+            "title": "Python Programming",
+            "instructor": {...}
+        },
+        "student": {
+            "username": "ali",
+            "full_name": "Ali Valiyev"
+        },
+        "completed_at": "2024-10-10T15:00:00Z"
+    },
+    "certificate_number": "CERT-1-1696950000",
+    "issued_at": "2024-10-10T15:01:00Z",
+    "certificate_url": "https://certificates.example.com/CERT-1-1696950000.pdf"
+}
+
+Talablar:
+- get() method: return self.retrieve(request, *args, **kwargs)
+- permission_classes = [IsAuthenticated]
+- get_object() override:
+  * enrollment = request.user.enrollments.get(pk=enrollment_id)
+  * Agar enrollment.status != 'completed':
+      raise ValidationError("Course not completed yet")
+  * return enrollment.certificate
+- 404 agar certificate yo'q
+- Serializer: CertificateSerializer
+
+
+=== POST /api/courses/{course_id}/ask-question/ ===
+Class: QuestionCreateAPIView(GenericAPIView, CreateModelMixin)
+
+Request Body:
+{
+    "lesson": 5,
+    "title": "Loop haqida savol",
+    "content": "For loop va while loop o'rtasidagi farq nima?"
+}
+
+Talablar:
+- post() method: return self.create(request)
+- permission_classes = [IsAuthenticated]
+- perform_create() override:
+  * course = Course.objects.get(pk=course_id)
+  * Tekshirish: user course ga enroll qilgan bo'lishi kerak
+  * lesson course ga tegishli bo'lishi kerak
+  * serializer.save(student=request.user)
+- Serializer:
+  * QuestionSerializer
+  * validate_title(): kamida 10 ta belgi
+  * validate_content(): kamida 20 ta belgi
+- 403 agar enroll qilmagan bo'lsa
+- 201 status
+
+
+=== GET /api/lessons/{lesson_id}/questions/ ===
+Class: QuestionListAPIView(GenericAPIView, ListModelMixin)
+
+Response:
+{
+    "count": 15,
+    "results": [
+        {
+            "id": 1,
+            "student": {
+                "id": 2,
+                "username": "ali",
+                "profile_image": "..."
+            },
+            "title": "Loop haqida savol",
+            "content": "...",
+            "created_at": "2024-10-01T10:00:00Z",
+            "answers_count": 3,
+            "has_instructor_answer": true
+        }
+    ]
+}
+
+Talablar:
+- get() method: return self.list(request)
+- get_queryset(): Question.objects.filter(lesson_id=lesson_id).order_by('-created_at')
+- Pagination: PageNumberPagination (page_size=20)
+- Serializer:
+  * QuestionListSerializer
+  * answers_count (SerializerMethodField)
+  * has_instructor_answer (SerializerMethodField)
+
+
+=== POST /api/questions/{question_id}/answer/ ===
+Class: AnswerCreateAPIView(GenericAPIView, CreateModelMixin)
+
+Request Body:
+{
+    "content": "For loop ma'lum takrorlanishlar soni uchun, while loop shart bajarilguncha ishlaydi..."
+}
+
+Talablar:
+- post() method: return self.create(request)
+- permission_classes = [IsAuthenticated]
+- perform_create() override:
+  * question = Question.objects.get(pk=question_id)
+  * is_instructor_answer = hasattr(request.user, 'instructor_profile') and 
+                           question.lesson.section.course.instructor.user == request.user
+  * serializer.save(user=request.user, is_instructor_answer=is_instructor_answer)
+- Serializer:
+  * AnswerSerializer
+  * validate_content(): kamida 20 ta belgi
+- 201 status

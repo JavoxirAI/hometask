@@ -1,0 +1,222 @@
+=== GET /api/courses/ ===
+Class: CourseListAPIView(APIView)
+
+Talablar:
+- get() methodida barcha published courslarni qaytarish
+- Query parameters:
+  * category=1 - category bo'yicha filter
+  * level=beginner - level bo'yicha filter
+  * instructor=1 - instructor bo'yicha filter
+  * min_price=50000 - minimum narx
+  * max_price=500000 - maximum narx
+  * is_featured=true - featured courslar
+  * language=Uzbek - til bo'yicha
+  * search=python - title va description da qidirish (icontains)
+  * ordering=price yoki -price yoki -created_at
+  
+Response har bir course uchun:
+- Nested category: {id, name, slug, icon}
+- Nested instructor: {id, user: {username, first_name, last_name}, profile_image, rating}
+- final_price = price * (1 - discount_percentage/100)
+- total_lessons = barcha sectionlar ichidagi lessonlar soni
+- total_duration = sections.lessons duration_minutes yig'indisi
+- students_count = enrollments.count()
+- average_rating = reviews.aggregate(Avg('rating'))
+- reviews_count = reviews.count()
+
+Agar hech qanday course topilmasa:
+return Response({"detail": "No courses found"}, status=404)
+
+Serializer ishlatmaslik, to'g'ridan-to'g'ri dictionary yaratish
+
+
+=== POST /api/courses/ ===
+Class: CourseCreateAPIView(APIView)
+
+Request Body:
+{
+    "title": "Python Programming Beginner",
+    "description": "Python dasturlashni 0 dan o'rganing",
+    "instructor": 1,
+    "category": 2,
+    "price": "200000.00",
+    "discount_percentage": 15,
+    "level": "beginner",
+    "duration_hours": "10.5",
+    "requirements": "Kompyuter va internet",
+    "what_you_learn": "Python asoslari, OOP, Django",
+    "language": "Uzbek",
+    "thumbnail": "https://..."
+}
+
+Talablar:
+- post() methodida yangi course yaratish
+- Manual validation:
+  * title bo'sh emas, kamida 10 ta belgi
+  * description kamida 50 ta belgi
+  * price > 0
+  * discount_percentage 0-100 orasida
+  * duration_hours > 0
+  * instructor mavjud va is_verified=True bo'lishi kerak
+  * category mavjud va is_active=True
+  * level LEVEL_CHOICES ichida
+  * language bo'sh emas
+  
+Slug avtomatik generate qilish:
+- from django.utils.text import slugify
+- slug = slugify(title)
+- Agar mavjud bo'lsa raqam qo'shish
+
+Status default 'draft' bo'lishi kerak
+
+Xatolik bo'lsa:
+return Response({"error": "..."}, status=400)
+
+Muvaffaqiyatli:
+return Response(course_data, status=201)
+
+
+=== GET /api/courses/{id}/ ===
+Class: CourseDetailAPIView(APIView)
+
+Response:
+{
+    "id": 1,
+    "title": "Python Programming",
+    "slug": "python-programming",
+    "description": "...",
+    "instructor": {
+        "id": 1,
+        "user": {
+            "id": 1,
+            "username": "john_teacher",
+            "first_name": "John",
+            "last_name": "Doe",
+            "email": "john@example.com"
+        },
+        "bio": "...",
+        "profile_image": "https://...",
+        "expertise": "Python, Django",
+        "total_students": 1500,
+        "rating": 4.8,
+        "is_verified": true,
+        "courses_count": 5
+    },
+    "category": {
+        "id": 2,
+        "name": "Programming",
+        "slug": "programming",
+        "icon": "code",
+        "parent": {...}
+    },
+    "thumbnail": "https://...",
+    "trailer_url": "https://...",
+    "price": "200000.00",
+    "discount_percentage": 15,
+    "final_price": "170000.00",
+    "level": "beginner",
+    "level_display": "Beginner",
+    "status": "published",
+    "duration_hours": "10.5",
+    "requirements": "...",
+    "what_you_learn": "...",
+    "language": "Uzbek",
+    "is_featured": true,
+    "sections": [
+        {
+            "id": 1,
+            "title": "Introduction",
+            "description": "...",
+            "order": 1,
+            "lessons": [
+                {
+                    "id": 1,
+                    "title": "What is Python?",
+                    "duration_minutes": 15,
+                    "order": 1,
+                    "is_preview": true
+                }
+            ],
+            "lessons_count": 5,
+            "total_duration": 75
+        }
+    ],
+    "total_sections": 5,
+    "total_lessons": 45,
+    "total_duration_minutes": 630,
+    "students_count": 1200,
+    "reviews": [
+        {
+            "id": 1,
+            "student": {
+                "id": 2,
+                "username": "ali",
+                "full_name": "Ali Valiyev"
+            },
+            "rating": 5,
+            "title": "Ajoyib kurs",
+            "comment": "...",
+            "created_at": "2024-10-01T10:00:00Z"
+        }
+    ],
+    "reviews_count": 150,
+    "average_rating": 4.7,
+    "is_enrolled": false,
+    "created_at": "2024-09-01T10:00:00Z",
+    "updated_at": "2024-10-10T10:00:00Z"
+}
+
+Talablar:
+- get() method, pk URL dan
+- Course.objects.get(pk=pk) - try/except
+- 404 agar course topilmasa yoki status='archived'
+- To'liq nested data: instructor, category, sections with lessons, reviews
+- instructor ichida courses_count
+- is_enrolled: request.user course ga enroll qilganmi (authenticated bo'lsa)
+- Serializer ishlatmaslik
+
+
+=== PUT /api/courses/{id}/ ===
+Class: CourseUpdateAPIView(APIView)
+
+Request Body:
+{
+    "title": "Updated Python Course",
+    "price": "180000.00",
+    "discount_percentage": 20,
+    "status": "published"
+}
+
+Talablar:
+- put() method - to'liq update
+- Faqat course owner (instructor) update qila oladi
+- Validation: har bir fieldni validate qilish
+- Slug qayta generate agar title o'zgarsa
+- 403 agar boshqa instructor course ni update qilmoqchi bo'lsa
+- 404 agar course yo'q
+- 400 agar validation xato
+- 200 bilan yangilangan ma'lumot
+
+
+=== PATCH /api/courses/{id}/ ===
+Class: CourseUpdateAPIView(APIView)
+
+Request Body:
+{
+    "discount_percentage": 25,
+    "is_featured": true
+}
+
+Talablar:
+- patch() method - qisman update
+- Faqat yuborilgan fieldlarni yangilash
+- Owner tekshirish
+- 200 bilan yangilangan ma'lumot
+
+
+=== DELETE /api/courses/{id}/ ===
+Class: CourseDeleteAPIView(APIView)
+
+Talablar:
+- delete() method
+- Faqat course
